@@ -14,3 +14,9 @@ Arbitrary SDK functions, unknown driver versions, incomplete/redacted captures, 
 ## M8-R update
 
 See [privacy policy](privacy_policy.md), [retention lifecycle](retention_policy.md), [enforced resource budgets](resource_limits.md), and [security self-review](security_review_M8-R.md). These define the hardened behavior and supersede preview statements about missing capture allowlists, retention and resource bounds. Historical milestone reports remain historical evidence.
+
+## Scripted ancestry verification
+
+Offline exported bundles now cross-check the selected parent response and its request checkpoint/step, the parent pre-call state, the child request checkpoint state, shared-prefix claims, and the intervention marker and captured result. A recorded replacement must match the result's canonical JSON digest (boolean and numeric JSON values are distinct). Contradictory captured references fail closed even if the bundle's event hashes have been recomputed. Fork selection also validates the original request/response checkpoint and step before creating a child.
+
+The verifier reports `ledger_complete` for a terminal ledger with matched requests/completions and `content_complete` when all recorded capture-completeness flags are also true. For scripted branches, legacy `complete` additionally requires captured content; ordinary/SDK records retain their legacy ledger-completeness meaning. Neither completeness flag is independent evidence of task success or authenticity. No driver version, replay execution semantics, virtual sandbox policy or UI changed in this correction.

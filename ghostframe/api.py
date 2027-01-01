@@ -93,13 +93,41 @@ def create_app(
 
     @app.exception_handler(GFError)
     async def domain_error(request, exc: GFError):
-        return JSONResponse(
-            {
-                "error": {
-                    "code": exc.code,
-                    "message": "Operation rejected; inspect local policy and capture eligibility",
+        error: dict = {
+            "code": exc.code,
+            "message": "Operation rejected; inspect local policy and capture eligibility",
+        }
+        # Preserve default error redaction. Only the controlled fork-recovery envelope
+        # may expose validated opaque run IDs, never the underlying exception payload.
+        details = exc.details
+        recovery = "INSPECT_OR_COMPARE_EXISTING_BRANCH_DO_NOT_REPEAT_FORK"
+        if (
+            isinstance(details, dict)
+            and details.get("recovery") == recovery
+            and details.get("branch_created") is True
+        ):
+            branch_id, original_id = details.get("branch_id"), details.get("original_id")
+            if (
+                isinstance(branch_id, str)
+                and isinstance(original_id, str)
+                and re.fullmatch(r"[0-9a-f]{32}", branch_id)
+                and re.fullmatch(r"[0-9a-f]{32}", original_id)
+                and branch_id != original_id
+                and request.method == "POST"
+                and request.url.path == f"/api/runs/{original_id}/fork"
+            ):
+                error["message"] = (
+                    f"Branch {branch_id} was already recorded; inspect or compare that branch "
+                    "after resolving the refusal, do not repeat the fork."
+                )
+                error["details"] = {
+                    "branch_id": branch_id,
+                    "original_id": original_id,
+                    "branch_created": True,
+                    "recovery": recovery,
                 }
-            },
+        return JSONResponse(
+            {"error": error},
             status_code=404 if exc.code == "RUN_NOT_FOUND" else 409,
         )
 

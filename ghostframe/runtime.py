@@ -8,6 +8,7 @@ import time
 from difflib import SequenceMatcher
 
 from .boundary import request_cancelled
+from .evidence import verify_bundle
 from .models import GFError, canonical, digest
 from .policies import CapturePolicy
 from .sandbox import Sandbox, state_diff
@@ -478,13 +479,29 @@ class Engine:
             },
             replacement=payload,
         )
-        if before != self.store.export(rid)["digest"]:
-            raise GFError("PARENT_MUTATED", "Source history changed during branching")
+        try:
+            if before != self.store.export(rid)["digest"]:
+                raise GFError("PARENT_MUTATED", "Source history changed during branching")
+            comparison = self.compare(rid, branch)
+        except GFError as exc:
+            # The child was finalized before comparison; preserve its identity on refusal.
+            raise GFError(
+                exc.code,
+                f"{exc.message}. Branch {branch} was already recorded; inspect or compare that branch, "
+                "do not repeat the fork.",
+                {
+                    "branch_id": branch,
+                    "original_id": rid,
+                    "branch_created": True,
+                    "recovery": "INSPECT_OR_COMPARE_EXISTING_BRANCH_DO_NOT_REPEAT_FORK",
+                    "cause": exc.details,
+                },
+            ) from exc
         return {
             "branch_id": branch,
             "status": "BRANCH_SUCCESS",
             "provenance": "REEXECUTED_SCRIPTED",
-            "comparison": self.compare(rid, branch),
+            "comparison": comparison,
         }
 
     def compare(self, original: str, branch: str) -> dict:
@@ -493,6 +510,13 @@ class Engine:
         a, b = self.store.summary(original), self.store.summary(branch)
         if a["outcome"] is None or b["outcome"] is None:
             raise GFError("INCOMPLETE_CAPTURE", "Comparison requires completed task outcomes")
+        if b.get("provenance") != "REEXECUTED_SCRIPTED":
+            raise GFError("NOT_A_BRANCH", "Comparison requires a scripted intervention branch")
+        if original == branch or b.get("parent_id") != original:
+            raise GFError("COMPARISON_PARENT_MISMATCH", "Original run is not the direct branch parent")
+        evidence = verify_bundle(self.store.export(branch))
+        if not evidence["content_complete"]:
+            raise GFError("INCOMPLETE_CAPTURE", "Comparison requires complete captured branch evidence")
         ae, be = self.store.events(original), self.store.events(branch)
         fork_step = b.get("fork_step", 0)
         aa = [e for e in ae if e["kind"] == "TOOL_CALL_REQUESTED" and (e["step"] or 0) >= fork_step]

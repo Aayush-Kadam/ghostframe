@@ -442,7 +442,25 @@ class Engine:
             raise GFError("UNSUPPORTED_FORK", "Only successful read_ticket results are editable")
         if not event["checkpoint"]:
             raise GFError("CHECKPOINT_MISSING", "No resumable checkpoint")
+        request = next((e for e in events if e["event_id"] == event["parent"]), None)
+        if (
+            not request
+            or request["kind"] != "TOOL_CALL_REQUESTED"
+            or request["tool"] != "read_ticket"
+            or request["checkpoint"] != event["checkpoint"]
+            or type(event["step"]) is not int
+            or event["step"] < 0
+            or type(request["step"]) is not int
+            or request["step"] != event["step"]
+        ):
+            raise GFError("INTEGRITY_VIOLATION", "Source request/response checkpoint or step mismatch")
         state = self.store.restore(event["checkpoint"], rid)
+        if (
+            not isinstance(state, dict)
+            or type(state.get("step")) is not int
+            or state["step"] != event["step"]
+        ):
+            raise GFError("INTEGRITY_VIOLATION", "Resumable checkpoint state step mismatch")
         payload = Sandbox(state, limits=self.store.limits).validate_ticket(replacement)
         before = self.store.export(rid)["digest"]
         branch = self._execute(
